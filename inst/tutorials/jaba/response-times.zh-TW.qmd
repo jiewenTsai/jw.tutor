@@ -34,13 +34,11 @@ execute:
 
 ### 先裝好
 
-這份教學要用 jaba 0.10.0 以上、R 4.4 以上和 C++ 編譯器（Windows 用 Rtools）。jaba 不在 CRAN。jaba 和 libjaba 還沒有公開，要先向作者拿到兩個資料夾，再把下面的路徑換成你的。沒有裝 jaba 時，這一段會停下來。
+這份教學要用 jaba 0.10.0 以上、R 4.4 以上和 C++ 編譯器（Windows 用 Rtools）。jaba 不在 CRAN，從 GitHub 安裝，它用到的 jaba.ir 和 libjaba 會一起裝好。沒有裝 jaba 時，這一段會停下來。
 
 ```{r install}
 # install.packages(c("remotes", "knitr", "rmarkdown", "Rcpp", "RcppArmadillo", "RcppParallel"))
-# remotes::install_github("jiewenTsai/jaba.ir")                          # 模型語言
-# install.packages("path/to/libjaba", repos = NULL, type = "source")     # C++ 標頭
-# install.packages("path/to/jaba", repos = NULL, type = "source")
+# remotes::install_github("jiewenTsai/jaba")
 if (!requireNamespace("jaba", quietly = TRUE) || packageVersion("jaba") < "0.10.0") {
   stop("這份教學要用 jaba 0.10.0 以上。請先照這一段的註解安裝。", call. = FALSE)
 }

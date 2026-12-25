@@ -34,13 +34,11 @@ A ready-made model is ordinary model code. Print it, change a line, fit it again
 
 ### Install first
 
-You need jaba 0.10.0 or later, R 4.4 or later and a C++ compiler (Rtools on Windows). jaba is not on CRAN. jaba and libjaba are not public yet: ask the author for the two folders, and replace the paths below with yours. This chunk stops when jaba is missing.
+You need jaba 0.10.0 or later, R 4.4 or later and a C++ compiler (Rtools on Windows). jaba is not on CRAN. Install it from GitHub. This also installs jaba.ir and libjaba, which jaba uses. This chunk stops when jaba is missing.
 
 ```{r install}
 # install.packages(c("remotes", "knitr", "rmarkdown", "Rcpp", "RcppArmadillo", "RcppParallel"))
-# remotes::install_github("jiewenTsai/jaba.ir")                          # the model language
-# install.packages("path/to/libjaba", repos = NULL, type = "source")     # C++ headers
-# install.packages("path/to/jaba", repos = NULL, type = "source")
+# remotes::install_github("jiewenTsai/jaba")
 if (!requireNamespace("jaba", quietly = TRUE) || packageVersion("jaba") < "0.10.0") {
   stop("This tutorial needs jaba 0.10.0 or later. Install it first, as the comments of this chunk say.", call. = FALSE)
 }
