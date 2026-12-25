@@ -11,6 +11,10 @@ its steps, one formula per step, the functions that run them, key references, an
 more (the teaching scripts in \code{inst/scripts}, which reproduce kits without kits). It moved here
 from \code{kits::kits_algorithm()}, so that kits keeps the computation and jw.tutor the teaching.
 }
+\details{
+\code{inst/tutorials/jaba} holds a tutorial for the jaba package (responses and response times) in
+Traditional Chinese and in English, as Quarto files.
+}
 \seealso{
 Useful links:
 \itemize{

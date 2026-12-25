@@ -1,0 +1,435 @@
+---
+title: "Responses and response times with jaba"
+subtitle: "From data to report: cond_ecm() first, cond_gibbs() when you need it"
+date: today
+lang: en
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    embed-resources: true
+    code-overflow: wrap
+    theme: cosmo
+    df-print: kable
+execute:
+  echo: true
+  message: false
+---
+
+## How to read this tutorial
+
+This tutorial is for people who know a little R. It helps to know what IRT is. If you do not, start at section 0. All data are simulated.
+
+A test has scored responses, and often a response time for every item. The main path has four steps:
+
+1. Prepare the data: `cond_data()`
+2. Choose a model: `rt_model()`
+3. Fit it: `cond_ecm(cond_model(model, data))`
+4. Look at the results: `summary()`
+
+Sections 1 to 4 show these steps. Read the other sections when you need them: comparing models (5), covariates and curves (6), the posterior distribution (7), quantiles (8), skewed times (9), a simulation study (10), from CSV to report (11) and common questions (12).
+
+A ready-made model is ordinary model code. Print it, change a line, fit it again, and it is your own model.
+
+### Install first
+
+You need jaba 0.10.0 or later, R 4.4 or later and a C++ compiler (Rtools on Windows). jaba is not on CRAN. jaba and libjaba are not public yet: ask the author for the two folders, and replace the paths below with yours. This chunk stops when jaba is missing.
+
+```{r install}
+# install.packages(c("remotes", "knitr", "rmarkdown", "Rcpp", "RcppArmadillo", "RcppParallel"))
+# remotes::install_github("jiewenTsai/jaba.ir")                          # the model language
+# install.packages("path/to/libjaba", repos = NULL, type = "source")     # C++ headers
+# install.packages("path/to/jaba", repos = NULL, type = "source")
+if (!requireNamespace("jaba", quietly = TRUE) || packageVersion("jaba") < "0.10.0") {
+  stop("This tutorial needs jaba 0.10.0 or later. Install it first, as the comments of this chunk say.", call. = FALSE)
+}
+```
+
+The whole file runs for two or three minutes. Most of that is the sampling in sections 7 to 9.
+
+## 0. What the model says
+
+After a test, every person leaves two records for every item: the score (1 for right, 0 for wrong) and the response time (seconds).
+
+The model of the scores is the 2PL. Three numbers decide the probability of a right answer:
+
+- Ability θ (person): the higher, the easier it is to answer correctly.
+- Difficulty b (item): a person with ability b has a chance of one half.
+- Discrimination a (item): how fast the probability grows with ability.
+
+The model of the times uses the natural logarithm of the seconds:
+
+- Speed ζ (person): the larger, the less time the person takes.
+- Time intensity λ (item): the larger, the more time the item takes. The mean log time is λ − ζ. λ = 4 is about 55 seconds.
+
+Fitting the two models together shows whether ability and speed are related. It also makes the ability estimates a little more precise. This is the model of van der Linden (2007).
+
+## 1. Data
+
+First we make data to practise with: 300 persons and 8 items. `rt_design()` gives the numbers of persons and items, and `cond_simulate()` draws data from the model.
+
+```{r toy}
+library(jaba)
+set.seed(1)
+truth <- list(
+  a = c(0.8, 1, 1.2, 1.4, 0.9, 1.1, 1.3, 1), b = c(-1.2, -0.8, -0.4, 0, 0.2, 0.5, 0.9, 1.2),
+  lambda = c(3, 3.1, 3.3, 3.4, 3.5, 3.6, 3.8, 4), sigma2 = 0.25, cc = 0.3, v = 0.2
+)
+sim <- cond_simulate(rt_model("null"), rt_design(300, 8), at = truth)
+raw <- data.frame(id = sprintf("S%03d", 1:300))
+raw[paste0("q", 1:8)] <- matrix(sim$y, 300)
+raw[paste0("q", 1:8, "_sec")] <- round(exp(matrix(sim$lt, 300)), 1)
+head(raw[c("id", "q1", "q2", "q1_sec", "q2_sec")], 3)
+```
+
+For your own data, replace this chunk with `raw <- read.csv("mydata.csv")`. A row is a person, `q1` to `q8` are the scores, and `q1_sec` to `q8_sec` are the seconds. One row per person and item works as well, see section 11.
+
+Then tell jaba which column is what:
+
+```{r data}
+d <- cond_data(paste0("q", 1:8), time = paste0("q", 1:8, "_sec"), id = "id", data = raw)
+d
+```
+
+- The first argument names the columns of the scores, `time =` the columns of the seconds, and `id =` the column of the labels.
+- `cond_data()` takes the logarithm of the seconds. If your times are logarithms already, use `log_time =`.
+- A missing cell is left out alone. The other items of the same person are still used.
+- The last line of the output lists the names that a model can use for these data.
+
+### When something is wrong with the data
+
+`cond_data()` stops when the scores are not 0 and 1, a time is 0 or a covariate is text. It says what is wrong and how to fix it. Here the scores are coded 1 and 2:
+
+```{r data-error}
+#| error: true
+cond_data(as.matrix(raw[paste0("q", 1:8)]) + 1)
+```
+
+## 2. Model
+
+```{r model}
+model <- rt_model("null")
+model
+```
+
+Every line with `~` is a variable and its distribution. `a`, `b`, `lambda` and `sigma2` have one value per item (`dim = J`), `theta` and `zeta` one per person (`dim = N`). `quadrature()` says that the fit integrates this variable out.
+
+The same model as equations:
+
+```{r equations}
+cond_equations(model)
+```
+
+For LaTeX in a paper, write `cond_equations(model, format = "latex")`.
+
+### Ready-made models
+
+| Name | When to use it |
+|---|---|
+| `"irt"` | scores only |
+| `"null"` | scores and times, ability and speed may be related |
+| `"latreg"` | the same, and covariates explain ability and speed |
+| `"latent"` | how ability and the covariates act on speed |
+| `"cross"` | how ability is related to the time of each item (one `rho` per item) |
+
+### Priors
+
+Every parameter has a wide prior, which makes the estimates more stable with few data. `rt_priors()` prints the defaults and changes them. `"flat"` gives a flat prior.
+
+```{r priors}
+rt_priors(a = c(1, 0.5))
+```
+
+Use it like this: `rt_model("null", priors = rt_priors(a = c(1, 0.5)))`.
+
+## 3. Fit
+
+```{r fit}
+fit <- cond_ecm(cond_model(model, d))
+fit
+```
+
+`cond_model()` puts the model and the data together and checks them. `cond_ecm()` integrates ability and speed out and finds the highest point of the posterior distribution. `converged = TRUE` says that the estimation has converged.
+
+## 4. Results
+
+### Items
+
+```{r summary}
+s <- summary(fit)
+knitr::kable(as.data.frame(s, wide = TRUE), digits = 2)
+```
+
+The table has one row per item and is ready for a report. Names that end in `_se` are standard errors. Smaller is more precise.
+
+- The item with the largest `b` is the hardest. The item with the largest `a` separates high and low ability best.
+- The item with the largest `lambda` takes the most time. `exp(lambda)` gives seconds.
+- `sigma2` is the residual variance of the log times: how much they still vary when speed and item are known.
+
+In the plot, the points are the estimates and the lines are 95% intervals:
+
+```{r plot}
+#| fig-width: 8
+#| fig-height: 4
+plot(fit, pars = c("a", "b", "lambda"))
+```
+
+### Ability and speed
+
+```{r structure}
+subset(as.data.frame(s), par %in% c("cc", "v"))
+cond_derived(fit)
+```
+
+- `cc`: how much speed grows when ability grows by 1 standard deviation. Here it is about 0.3, so the time is multiplied by exp(−0.3), about 0.74.
+- `v`: the variance of speed that ability does not explain.
+- `cor_ability_speed`: the correlation of ability and speed. `cond_derived()` also computes formulas that you write.
+
+### Ability and speed of each person
+
+```{r persons}
+persons <- cond_scores(fit)
+head(persons, 3)
+```
+
+There is one row per person, in the order of the data. `theta` is ability, `zeta` is speed, and `theta_se` and `zeta_se` are standard errors.
+
+## 5. Compare models
+
+Is the relation of ability and speed the same for all items, or does it differ between items? `"null"` says it is the same. `"cross"` gives every item its own `rho`.
+
+```{r compare}
+cross <- cond_ecm(cond_model(rt_model("cross"), d))
+anova(fit, cross)
+```
+
+Smaller is better for both AIC and BIC. The data were drawn from `"null"`, and both choose `"null"`.
+
+## 6. Covariates
+
+Suppose that we also know the age of each person. A covariate has to be a number. Centre it first (subtract the mean), because the model has no intercept.
+
+```{r covariate}
+set.seed(2)
+age <- as.numeric(scale(runif(300, 20, 60)))
+curve <- 0.6 * cos(1.5 * age)
+sim2 <- cond_simulate(rt_model("null"), rt_design(300, 8), at = truth)
+log_sec <- matrix(sim2$lt, 300) - (curve - mean(curve))   # age acts on speed only, and not as a line
+line <- cond_data(matrix(sim2$y, 300), log_time = log_sec, cov = cbind(age = age))
+fit_line <- cond_ecm(cond_model(rt_model("latreg", cov = "age"), line))
+subset(as.data.frame(summary(fit_line)), grepl("beta", par))
+```
+
+`beta_theta_age` is the effect of age on ability, and `beta_zeta_age` is its effect on speed. Both are close to 0, and both intervals contain 0.
+
+When age is a column of your data frame, `cond_data(..., cov = "age", data = raw)` is enough.
+
+### When the effect is not a line
+
+In these data the middle-aged persons are the fastest, and a line does not show it. Replace age by a few smooth columns (a spline basis). Every column is a covariate:
+
+```{r spline}
+basis <- scale(splines::ns(age, df = 4), scale = FALSE)
+colnames(basis) <- paste0("s", 1:4)
+smooth <- cond_data(matrix(sim2$y, 300), log_time = log_sec, cov = basis)
+fit_smooth <- cond_ecm(cond_model(rt_model("latreg", cov = colnames(basis)), smooth))
+data.frame(model = c("line", "spline"), AIC = c(AIC(fit_line), AIC(fit_smooth)), BIC = c(BIC(fit_line), BIC(fit_smooth)))
+```
+
+The curve has a much smaller AIC and BIC. Draw the curve. The dashed line is the true curve:
+
+```{r spline-plot}
+#| fig-width: 6
+#| fig-height: 4
+beta <- coef(fit_smooth)[paste0("beta_zeta_s", 1:4)]
+o <- order(age)
+plot(age[o], (basis %*% beta)[o], type = "l", lwd = 2, xlab = "age (standardized)", ylab = "speed", ylim = c(-1, 1))
+lines(age[o], (curve - mean(curve))[o], lty = 2)
+legend("topright", c("estimate", "truth"), lwd = c(2, 1), lty = 1:2, bty = "n")
+```
+
+A single `beta_zeta_s1` has no meaning of its own. Look at the whole curve. A larger `df` allows more bends. Choose it with AIC or BIC. To let the data decide how much the curve bends, see `?jaba.ir::smooth_basis`.
+
+## 7. The posterior distribution
+
+Sample from the posterior when you need the interval of a function of the parameters, or when `cond_ecm()` cannot fit the model. The model stays the same.
+
+```{r gibbs}
+set.seed(3)
+g <- cond_gibbs(cond_model(model, d), n_iter = 1500, n_burn = 500, chains = 2, monitor = c("a", "b", "lambda", "cc", "v"))
+subset(as.data.frame(summary(g)), par %in% c("cc", "v"))
+cond_derived(g)
+```
+
+- `rhat` has to be close to 1, best below 1.01. `ess` is the effective number of draws and should be at least a few hundred. If it is not, increase `n_iter`.
+- `q2.5` to `q97.5` is the 95% interval. For the correlation, it is computed from the correlation of every draw.
+- The means are close to the estimates of section 4.
+
+`plot(g, "trace", pars = c("cc", "v"))` shows the path of the draws.
+
+## 8. Quantiles
+
+Besides the mean time, you can look at the two ends of the distribution of the times. Is ability related to how slow the slow responses are? `quantile = "q"` leaves the quantile open, and `cond_fit_set()` fits the model once per quantile.
+
+```{r quantile}
+set.seed(4)
+levels <- cond_fit_set(rt_model("cross", quantile = "q"), d, over = list(q = c(0.25, 0.5, 0.75)),
+  fit = cond_gibbs, n_iter = 1000, n_burn = 400, monitor = c("lambda", "rho"))
+round(coef(levels), 2)
+```
+
+```{r quantile-plot}
+#| fig-width: 7
+#| fig-height: 4
+plot(levels, pars = "lambda")
+```
+
+`lambda` grows with the quantile, as it must. Look at `rho`: does a row differ much between the three quantiles? In these data every `rho` is around 0.3, and the three quantiles are similar. A positive `rho` says that persons with a high ability take less time on this item.
+
+These models use an asymmetric Laplace distribution. It finds the quantile, but it is not the real distribution of the times. So take the intervals as a rough guide, and do not compare the AIC with that of a normal model.
+
+## 9. Skewed times
+
+Log times are not always normal. These small functions compute standardized residuals and their skewness:
+
+```{r residuals}
+time_residuals <- function(fit, d) {
+  p <- fit$values
+  i <- as.integer(d$item_t)
+  j <- as.integer(d$person_t)
+  (d$lt - p$lambda[i] + cond_scores(fit)$zeta[j]) / sqrt(p$sigma2[i])
+}
+skewness <- function(x) mean((x - mean(x))^3) / sd(x)^3
+skewness(time_residuals(fit, d))
+```
+
+A value near 0 means symmetric. A value clearly above 0 means that some responses are very slow. Then print the model, copy it, and use `shash()` in the line of the times. It has one more parameter, for the skewness. First we make skewed data:
+
+```{r shash}
+skewed <- jaba.ir::jaba_model({
+  a ~ normal(1, 1, dim = J, lower = 0)
+  b ~ normal(0, 3, dim = J)
+  lambda ~ normal(0, 10, dim = J)
+  sigma ~ half_t(3, 1, dim = J)
+  skew ~ normal(0, 1)
+  cc ~ normal(0, 1)
+  v ~ half_t_var(3, 1)
+  theta ~ normal(0, 1, dim = N) |> quadrature()
+  zeta ~ normal(cc * theta, sqrt(v), dim = N) |> quadrature()
+  y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  lt ~ shash(lambda[item_t] - zeta[person_t], sigma[item_t], skew, 1, observed = TRUE)
+})
+at <- c(truth[c("a", "b", "lambda", "cc", "v")], sigma = 0.4, skew = 0.5)
+set.seed(5)
+d_skew <- cond_simulate(skewed, rt_design(300, 8), at = at)
+skewness(time_residuals(cond_ecm(cond_model(model, d_skew)), d_skew))
+```
+
+The skewness is clearly above 0. Fit the model with `shash()`:
+
+```{r shash-fit}
+g_skew <- cond_gibbs(cond_model(skewed, d_skew), n_iter = 6000, n_burn = 1000, monitor = c("skew", "cc", "v"))
+summary(g_skew)
+```
+
+The interval of `skew` does not contain 0, so the times are skewed. The true value is 0.5 and lies in the interval. The `ess` of `skew` is much smaller than that of the other parameters, so this chain is longer than the ones of section 7. With skewed times, `lambda` is a location and no longer the mean log time. For the distribution of `shash()`, see Jones and Pewsey (2009).
+
+When both tails are long and neither side is longer, `student_t(5, ..., ...)` in the line of the times is enough.
+
+## 10. A simulation study
+
+How many persons do you need? Try it with simulated data first. Simulated data keep the true values, and `cond_recovery()` compares the estimates with them:
+
+```{r recovery}
+cond_recovery(fit, sim, pars = c("a", "b", "lambda", "theta", "zeta"))
+```
+
+- `bias`: the mean error.
+- `rmse`: the typical size of an error.
+- `corr`: the correlation with the true values.
+- `coverage`: the share of the 95% intervals that contain the true value. It should be close to 0.95. With 8 items, the share in one data set jumps around.
+
+`cond_simstudy()` repeats this many times. Compare two numbers of persons:
+
+```{r simstudy}
+study <- function(n) {
+  s <- cond_simstudy(rt_model("irt"), rt_design(n, 8), at = truth[c("a", "b")], n_rep = 20, seed = 6, pars = c("a", "b"))
+  data.frame(n = n, aggregate(cbind(bias, rmse, coverage) ~ par, s, mean))
+}
+rbind(study(200), study(800))
+```
+
+With four times as many persons, `rmse` is about half as large. There are only 20 repetitions here. Use 500 or more in a real study.
+
+## 11. From CSV to report
+
+Files from experiment software often have one row per person and item, times in milliseconds, groups as text and a few empty cells. First we make such a file:
+
+```{r csv}
+set.seed(7)
+people <- data.frame(pid = sprintf("S%03d", 1:300), group = sample(c("A", "B", "C"), 300, replace = TRUE))
+long <- data.frame(
+  pid = rep(people$pid, 8), task = rep(paste0("q", 1:8), each = 300),
+  correct = sim$y, rt_ms = round(1000 * exp(sim$lt))
+)
+long$rt_ms[c(5, 777)] <- NA
+long <- merge(long, people)
+csv_file <- tempfile(fileext = ".csv")
+write.csv(long, csv_file, row.names = FALSE)
+```
+
+Your own data start here:
+
+```{r csv-fit}
+#| message: true
+long <- read.csv(csv_file)
+groups <- model.matrix(~group, long)[, -1]          # text becomes columns of 0 and 1, A is the reference
+long[colnames(groups)] <- scale(groups, scale = FALSE)
+long$sec <- long$rt_ms / 1000                       # milliseconds become seconds
+dat <- cond_data("correct", time = "sec", cov = colnames(groups), person = "pid", item = "task", data = long)
+dat
+fit_csv <- cond_ecm(cond_model(rt_model("latreg", cov = colnames(groups)), dat))
+subset(as.data.frame(summary(fit_csv)), grepl("beta", par))
+report <- cond_scores(fit_csv)
+names(report)[1] <- "pid"
+report <- merge(people, report)
+head(report, 3)
+```
+
+- Long data work as they are: `person =` is the column of the persons, `item =` the column of the items.
+- Two cells have no time, and `cond_data()` says how many it left out.
+- `beta_theta_groupB` says how much higher the ability of group B is than that of group A. The groups of these data are random and have nothing to do with ability or speed. All four intervals contain 0.
+- To save the scores, write `write.csv(report, "scores.csv", row.names = FALSE)`. The table of the items is `as.data.frame(summary(fit_csv), wide = TRUE)`, as in section 4.
+
+## 12. Common questions
+
+### The scores are not 0/1
+
+`cond_data()` stops, and its message shows how to recode them. With three or more score levels, use `ordered_logistic()` or `partial_credit()` in your own model.
+
+### The unit of the times
+
+Seconds are the easiest to read. With milliseconds, λ is larger by log(1000), about 6.9.
+
+### converged = FALSE
+
+See which parameter the warning names. Usually there are too few data, or the prior of that parameter is `"flat"`. With few persons of similar speed, the highest point of `v` can be at 0. Then use `cond_gibbs()`.
+
+### The fit is slow
+
+With many items, fit `"irt"` first. When the data look right, add the times.
+
+### More models
+
+`list.files(system.file("examples", package = "jaba"), "^rt_")` lists six scripts that you can run: testlets, two abilities, conditional dependence of responses and times (Bolsinova et al., 2017), the model of LNIRT (Fox & Marianti, 2017), speed that changes during the test, and item preknowledge.
+
+## References
+
+Bolsinova, M., De Boeck, P., & Tijmstra, J. (2017). Modelling conditional dependence between response time and accuracy. *Psychometrika, 82*, 1126-1148.
+
+Fox, J.-P., & Marianti, S. (2017). Person-fit statistics for joint models for accuracy and speed. *Journal of Educational Measurement, 54*, 243-262.
+
+Jones, M. C., & Pewsey, A. (2009). Sinh-arcsinh distributions. *Biometrika, 96*, 761-780.
+
+van der Linden, W. J. (2007). A hierarchical framework for modeling speed and accuracy on test items. *Psychometrika, 72*, 287-308.

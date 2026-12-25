@@ -1,0 +1,435 @@
+---
+title: "用 jaba 分析作答與作答時間"
+subtitle: "從資料到報告：先用 cond_ecm()，需要時再用 cond_gibbs()"
+date: today
+lang: zh-Hant
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    embed-resources: true
+    code-overflow: wrap
+    theme: cosmo
+    df-print: kable
+execute:
+  echo: true
+  message: false
+---
+
+## 這份教學怎麼讀
+
+這份教學給會一點 R 的人。知道什麼是 IRT 更好，不知道也可以從第 0 節開始。資料都是模擬的。
+
+一份測驗有對錯，也有每一題的作答時間。主線只有四步：
+
+1. 整理資料：`cond_data()`
+2. 選模型：`rt_model()`
+3. 估計：`cond_ecm(cond_model(模型, 資料))`
+4. 看結果：`summary()`
+
+這四步在第 1 到第 4 節。後面的節需要時再看：比較模型（5）、共變項與曲線（6）、後驗分配（7）、分位數（8）、偏斜的時間（9）、模擬研究（10）、從 CSV 到報告（11）、常見問題（12）。
+
+現成的模型就是一段模型程式碼。印出來、改一行、再估一次，就是你自己的模型。
+
+### 先裝好
+
+這份教學要用 jaba 0.10.0 以上、R 4.4 以上和 C++ 編譯器（Windows 用 Rtools）。jaba 不在 CRAN。jaba 和 libjaba 還沒有公開，要先向作者拿到兩個資料夾，再把下面的路徑換成你的。沒有裝 jaba 時，這一段會停下來。
+
+```{r install}
+# install.packages(c("remotes", "knitr", "rmarkdown", "Rcpp", "RcppArmadillo", "RcppParallel"))
+# remotes::install_github("jiewenTsai/jaba.ir")                          # 模型語言
+# install.packages("path/to/libjaba", repos = NULL, type = "source")     # C++ 標頭
+# install.packages("path/to/jaba", repos = NULL, type = "source")
+if (!requireNamespace("jaba", quietly = TRUE) || packageVersion("jaba") < "0.10.0") {
+  stop("這份教學要用 jaba 0.10.0 以上。請先照這一段的註解安裝。", call. = FALSE)
+}
+```
+
+全部跑完大約要兩三分鐘，大部分的時間花在第 7 到第 9 節的抽樣。
+
+## 0. 模型在說什麼
+
+一次測驗結束後，每個人在每一題都留下兩筆紀錄：對錯（答對 1，答錯 0）和作答時間（秒）。
+
+對錯的模型是 2PL。答對的機率由三個數字決定：
+
+- 能力 θ（人）：愈高愈容易答對。
+- 難度 b（題目）：能力等於 b 的人，有一半的機會答對。
+- 鑑別度 a（題目）：能力高一點，答對的機率增加得多快。
+
+時間的模型用的是秒數的自然對數：
+
+- 速度 ζ（人）：愈大，花的時間愈短。
+- 時間強度 λ（題目）：愈大，這一題愈花時間。log 時間的平均是 λ − ζ。λ = 4 大約是 55 秒。
+
+兩個模型一起估，就知道能力和速度有沒有關係，能力也估得準一點。這是 van der Linden（2007）的模型。
+
+## 1. 資料
+
+先做一份練習用的資料：300 人、8 題。`rt_design()` 給人數和題數，`cond_simulate()` 照模型產生資料。
+
+```{r toy}
+library(jaba)
+set.seed(1)
+truth <- list(
+  a = c(0.8, 1, 1.2, 1.4, 0.9, 1.1, 1.3, 1), b = c(-1.2, -0.8, -0.4, 0, 0.2, 0.5, 0.9, 1.2),
+  lambda = c(3, 3.1, 3.3, 3.4, 3.5, 3.6, 3.8, 4), sigma2 = 0.25, cc = 0.3, v = 0.2
+)
+sim <- cond_simulate(rt_model("null"), rt_design(300, 8), at = truth)
+raw <- data.frame(id = sprintf("S%03d", 1:300))
+raw[paste0("q", 1:8)] <- matrix(sim$y, 300)
+raw[paste0("q", 1:8, "_sec")] <- round(exp(matrix(sim$lt, 300)), 1)
+head(raw[c("id", "q1", "q2", "q1_sec", "q2_sec")], 3)
+```
+
+用自己的資料時，把這一段換成 `raw <- read.csv("mydata.csv")`。一列是一個人，`q1` 到 `q8` 是對錯，`q1_sec` 到 `q8_sec` 是秒數。一列是一個人的一題也可以，見第 11 節。
+
+接著告訴 jaba 哪些欄是什麼：
+
+```{r data}
+d <- cond_data(paste0("q", 1:8), time = paste0("q", 1:8, "_sec"), id = "id", data = raw)
+d
+```
+
+- 第一個引數是對錯的欄，`time =` 是秒數的欄，`id =` 是代號的欄。
+- `cond_data()` 會把秒數取 log。已經取過 log 的話，改用 `log_time =`。
+- 缺一格就只丟掉那一格，同一個人的其他題照用。
+- 印出來的最後一行，是這份資料在模型裡可以用的名稱。
+
+### 資料有問題時
+
+對錯不是 0 和 1、時間是 0、共變項是文字時，`cond_data()` 會停下來，說哪裡不對、可以怎麼改。例如對錯寫成 1 和 2：
+
+```{r data-error}
+#| error: true
+cond_data(as.matrix(raw[paste0("q", 1:8)]) + 1)
+```
+
+## 2. 模型
+
+```{r model}
+model <- rt_model("null")
+model
+```
+
+每一行 `~` 是一個變數和它的分配。`a`、`b`、`lambda`、`sigma2` 每題一個（`dim = J`），`theta`、`zeta` 每人一個（`dim = N`）。`quadrature()` 表示估計時把這個變數積分掉。
+
+同一個模型寫成式子：
+
+```{r equations}
+cond_equations(model)
+```
+
+論文要用 LaTeX 時寫 `cond_equations(model, format = "latex")`。
+
+### 現成的模型
+
+| 名稱 | 什麼時候用 |
+|---|---|
+| `"irt"` | 只有對錯 |
+| `"null"` | 對錯加時間，能力與速度可以有關係 |
+| `"latreg"` | 同上，再用共變項解釋能力和速度 |
+| `"latent"` | 想知道能力和共變項怎麼影響速度 |
+| `"cross"` | 想知道能力和每一題的時間有什麼關係（每題一個 `rho`） |
+
+### 先驗
+
+每個參數都有寬的先驗，資料少時估計比較穩定。`rt_priors()` 印出預設值，也用來更改。寫 `"flat"` 就是平坦的先驗。
+
+```{r priors}
+rt_priors(a = c(1, 0.5))
+```
+
+這樣用：`rt_model("null", priors = rt_priors(a = c(1, 0.5)))`。
+
+## 3. 估計
+
+```{r fit}
+fit <- cond_ecm(cond_model(model, d))
+fit
+```
+
+`cond_model()` 把模型和資料放在一起並且檢查。`cond_ecm()` 把能力和速度積分掉，找後驗分配的最高點。看到 `converged = TRUE`，表示估計已經收斂。
+
+## 4. 看結果
+
+### 題目
+
+```{r summary}
+s <- summary(fit)
+knitr::kable(as.data.frame(s, wide = TRUE), digits = 2)
+```
+
+這張表一列一題，可以直接放進報告。名稱結尾是 `_se` 的是標準誤，愈小愈準。
+
+- `b` 最大的題目最難。`a` 最大的題目最能分出能力高低。
+- `lambda` 最大的題目最花時間。換回秒數是 `exp(lambda)`。
+- `sigma2` 是 log 時間的殘差變異：速度和題目都知道了，時間還會差多少。
+
+一張圖，點是估計值，線是 95% 區間：
+
+```{r plot}
+#| fig-width: 8
+#| fig-height: 4
+plot(fit, pars = c("a", "b", "lambda"))
+```
+
+### 能力與速度的關係
+
+```{r structure}
+subset(as.data.frame(s), par %in% c("cc", "v"))
+cond_derived(fit)
+```
+
+- `cc`：能力多 1 個標準差，速度多多少。這裡大約是 0.3，也就是時間變成 exp(−0.3)，大約 0.74 倍。
+- `v`：能力解釋不了的速度變異。
+- `cor_ability_speed`：能力與速度的相關。`cond_derived()` 也可以算你自己寫的式子。
+
+### 每個人的能力和速度
+
+```{r persons}
+persons <- cond_scores(fit)
+head(persons, 3)
+```
+
+一列一個人，順序和資料相同。`theta` 是能力，`zeta` 是速度，`theta_se` 和 `zeta_se` 是標準誤。
+
+## 5. 比較模型
+
+能力和速度的關係，是每一題都一樣，還是每一題不同？`"null"` 說都一樣，`"cross"` 讓每一題有自己的 `rho`。
+
+```{r compare}
+cross <- cond_ecm(cond_model(rt_model("cross"), d))
+anova(fit, cross)
+```
+
+AIC 和 BIC 都是愈小愈好。這份資料是用 `"null"` 產生的，兩個也都選 `"null"`。
+
+## 6. 共變項
+
+假設每個人還有年齡。共變項要是數字，而且先置中（減掉平均），因為模型沒有截距。
+
+```{r covariate}
+set.seed(2)
+age <- as.numeric(scale(runif(300, 20, 60)))
+curve <- 0.6 * cos(1.5 * age)
+sim2 <- cond_simulate(rt_model("null"), rt_design(300, 8), at = truth)
+log_sec <- matrix(sim2$lt, 300) - (curve - mean(curve))   # 年齡只影響速度，而且不是直線
+line <- cond_data(matrix(sim2$y, 300), log_time = log_sec, cov = cbind(age = age))
+fit_line <- cond_ecm(cond_model(rt_model("latreg", cov = "age"), line))
+subset(as.data.frame(summary(fit_line)), grepl("beta", par))
+```
+
+`beta_theta_age` 是年齡對能力的效果，`beta_zeta_age` 是對速度的效果。兩個都接近 0，區間也都含 0。
+
+年齡是資料框的一欄時，寫 `cond_data(..., cov = "age", data = raw)` 就好。
+
+### 效果不是直線時
+
+這份資料裡其實是中年人最快，直線看不出來。把年齡換成幾欄平滑的基底（spline），每一欄都是一個共變項：
+
+```{r spline}
+basis <- scale(splines::ns(age, df = 4), scale = FALSE)
+colnames(basis) <- paste0("s", 1:4)
+smooth <- cond_data(matrix(sim2$y, 300), log_time = log_sec, cov = basis)
+fit_smooth <- cond_ecm(cond_model(rt_model("latreg", cov = colnames(basis)), smooth))
+data.frame(model = c("line", "spline"), AIC = c(AIC(fit_line), AIC(fit_smooth)), BIC = c(BIC(fit_line), BIC(fit_smooth)))
+```
+
+曲線的 AIC 和 BIC 都小很多。把曲線畫出來，虛線是真正的曲線：
+
+```{r spline-plot}
+#| fig-width: 6
+#| fig-height: 4
+beta <- coef(fit_smooth)[paste0("beta_zeta_s", 1:4)]
+o <- order(age)
+plot(age[o], (basis %*% beta)[o], type = "l", lwd = 2, xlab = "age (standardized)", ylab = "speed", ylim = c(-1, 1))
+lines(age[o], (curve - mean(curve))[o], lty = 2)
+legend("topright", c("estimate", "truth"), lwd = c(2, 1), lty = 1:2, bty = "n")
+```
+
+單獨一個 `beta_zeta_s1` 沒有意思，要看整條曲線。`df` 愈大，曲線愈彎，用 AIC 或 BIC 選。要讓資料自己決定彎多少，見 `?jaba.ir::smooth_basis`。
+
+## 7. 後驗分配
+
+要參數的函數的區間，或模型不能用 `cond_ecm()` 估時，用抽樣。模型不用改。
+
+```{r gibbs}
+set.seed(3)
+g <- cond_gibbs(cond_model(model, d), n_iter = 1500, n_burn = 500, chains = 2, monitor = c("a", "b", "lambda", "cc", "v"))
+subset(as.data.frame(summary(g)), par %in% c("cc", "v"))
+cond_derived(g)
+```
+
+- `rhat` 要接近 1，最好小於 1.01。`ess` 是有效的抽樣個數，至少要幾百。不夠就加大 `n_iter`。
+- `q2.5` 到 `q97.5` 是 95% 區間。相關的區間是對每一組抽樣算一次相關，再取分位數。
+- 平均和第 4 節的估計值差不多。
+
+`plot(g, "trace", pars = c("cc", "v"))` 畫抽樣的過程。
+
+## 8. 分位數
+
+平均時間之外，也可以看時間分配的兩端：能力和「慢的時候有多慢」有沒有關係？`quantile = "q"` 先不決定分位數，`cond_fit_set()` 每個分位數估一次。
+
+```{r quantile}
+set.seed(4)
+levels <- cond_fit_set(rt_model("cross", quantile = "q"), d, over = list(q = c(0.25, 0.5, 0.75)),
+  fit = cond_gibbs, n_iter = 1000, n_burn = 400, monitor = c("lambda", "rho"))
+round(coef(levels), 2)
+```
+
+```{r quantile-plot}
+#| fig-width: 7
+#| fig-height: 4
+plot(levels, pars = "lambda")
+```
+
+`lambda` 隨分位數變大，這是一定的。要看的是 `rho`：每一列在三個分位數有沒有差很多。這份資料的 `rho` 都在 0.3 上下，三個分位數差不多。`rho` 是正的，表示能力高的人在這一題花的時間短。
+
+這種模型用的是非對稱 Laplace 分配。它找得到分位數，但不是時間真正的分配。所以區間只能當參考，也不要拿它的 AIC 和常態模型比。
+
+## 9. 時間的分配偏斜
+
+log 時間不一定是常態。下面的小函數算標準化的殘差和偏態：
+
+```{r residuals}
+time_residuals <- function(fit, d) {
+  p <- fit$values
+  i <- as.integer(d$item_t)
+  j <- as.integer(d$person_t)
+  (d$lt - p$lambda[i] + cond_scores(fit)$zeta[j]) / sqrt(p$sigma2[i])
+}
+skewness <- function(x) mean((x - mean(x))^3) / sd(x)^3
+skewness(time_residuals(fit, d))
+```
+
+接近 0 就是對稱。明顯大於 0，表示有一些作答特別慢。這時把模型印出來，複製，把時間那一行換成 `shash()`，多一個偏斜的參數。下面先做一份偏斜的資料：
+
+```{r shash}
+skewed <- jaba.ir::jaba_model({
+  a ~ normal(1, 1, dim = J, lower = 0)
+  b ~ normal(0, 3, dim = J)
+  lambda ~ normal(0, 10, dim = J)
+  sigma ~ half_t(3, 1, dim = J)
+  skew ~ normal(0, 1)
+  cc ~ normal(0, 1)
+  v ~ half_t_var(3, 1)
+  theta ~ normal(0, 1, dim = N) |> quadrature()
+  zeta ~ normal(cc * theta, sqrt(v), dim = N) |> quadrature()
+  y ~ bernoulli(logit = a[item] * (theta[person] - b[item]), observed = TRUE)
+  lt ~ shash(lambda[item_t] - zeta[person_t], sigma[item_t], skew, 1, observed = TRUE)
+})
+at <- c(truth[c("a", "b", "lambda", "cc", "v")], sigma = 0.4, skew = 0.5)
+set.seed(5)
+d_skew <- cond_simulate(skewed, rt_design(300, 8), at = at)
+skewness(time_residuals(cond_ecm(cond_model(model, d_skew)), d_skew))
+```
+
+偏態明顯大於 0。用 `shash()` 的模型估：
+
+```{r shash-fit}
+g_skew <- cond_gibbs(cond_model(skewed, d_skew), n_iter = 6000, n_burn = 1000, monitor = c("skew", "cc", "v"))
+summary(g_skew)
+```
+
+`skew` 的區間不含 0，表示時間確實偏斜。真值是 0.5，在區間裡。`skew` 的 `ess` 比別的參數小很多，所以這裡抽得比第 7 節多。分配偏斜時，`lambda` 是位置，不再是平均的 log 時間。`shash()` 的分配見 Jones 和 Pewsey（2009）。
+
+只是兩邊的尾巴比較長、沒有偏向一邊時，時間那一行用 `student_t(5, ..., ...)` 就好。
+
+## 10. 模擬研究
+
+要收多少人才夠？先用模擬看看。模擬的資料記得真值，`cond_recovery()` 把估計和真值比較：
+
+```{r recovery}
+cond_recovery(fit, sim, pars = c("a", "b", "lambda", "theta", "zeta"))
+```
+
+- `bias`：平均差多少。
+- `rmse`：一般差多少。
+- `corr`：和真值的相關。
+- `coverage`：95% 區間包住真值的比例，應該接近 0.95。題目只有 8 題，一份資料的比例會跳動。
+
+`cond_simstudy()` 重複很多次。比較兩種人數：
+
+```{r simstudy}
+study <- function(n) {
+  s <- cond_simstudy(rt_model("irt"), rt_design(n, 8), at = truth[c("a", "b")], n_rep = 20, seed = 6, pars = c("a", "b"))
+  data.frame(n = n, aggregate(cbind(bias, rmse, coverage) ~ par, s, mean))
+}
+rbind(study(200), study(800))
+```
+
+人多四倍，`rmse` 大約少一半。這裡只重複 20 次，正式的研究重複 500 次以上。
+
+## 11. 從 CSV 到報告
+
+實驗軟體匯出的資料常常是一列一個人的一題，時間是毫秒，組別是文字，還有幾格沒有資料。先做一個這樣的檔案：
+
+```{r csv}
+set.seed(7)
+people <- data.frame(pid = sprintf("S%03d", 1:300), group = sample(c("A", "B", "C"), 300, replace = TRUE))
+long <- data.frame(
+  pid = rep(people$pid, 8), task = rep(paste0("q", 1:8), each = 300),
+  correct = sim$y, rt_ms = round(1000 * exp(sim$lt))
+)
+long$rt_ms[c(5, 777)] <- NA
+long <- merge(long, people)
+csv_file <- tempfile(fileext = ".csv")
+write.csv(long, csv_file, row.names = FALSE)
+```
+
+自己的資料從這裡開始：
+
+```{r csv-fit}
+#| message: true
+long <- read.csv(csv_file)
+groups <- model.matrix(~group, long)[, -1]          # 文字變成 0/1 的欄，A 是參照組
+long[colnames(groups)] <- scale(groups, scale = FALSE)
+long$sec <- long$rt_ms / 1000                       # 毫秒變成秒
+dat <- cond_data("correct", time = "sec", cov = colnames(groups), person = "pid", item = "task", data = long)
+dat
+fit_csv <- cond_ecm(cond_model(rt_model("latreg", cov = colnames(groups)), dat))
+subset(as.data.frame(summary(fit_csv)), grepl("beta", par))
+report <- cond_scores(fit_csv)
+names(report)[1] <- "pid"
+report <- merge(people, report)
+head(report, 3)
+```
+
+- 長格式直接用：`person =` 是人的欄，`item =` 是題目的欄。
+- 兩格沒有時間，`cond_data()` 說它丟掉了幾格。
+- `beta_theta_groupB` 是「B 組的能力比 A 組高多少」。這份資料的組別是隨機分的，和能力、速度無關。四個區間也都含 0。
+- 要存檔時寫 `write.csv(report, "scores.csv", row.names = FALSE)`。題目的表用第 4 節的 `as.data.frame(summary(fit_csv), wide = TRUE)`。
+
+## 12. 常見問題
+
+### 對錯不是 0/1
+
+`cond_data()` 會停下來，訊息裡有換成 0/1 的寫法。有三個以上的分數時，在自己的模型裡用 `ordered_logistic()` 或 `partial_credit()`。
+
+### 時間的單位
+
+秒最好讀。用毫秒，λ 只是多了 log(1000)，約 6.9。
+
+### converged = FALSE
+
+看警告說的是哪個參數。通常是資料太少，或那個先驗設成了 `"flat"`。人很少、速度又差不多時，`v` 的最高點可能在 0，這時改用 `cond_gibbs()`。
+
+### 估計很慢
+
+題數很多時，先只估 `"irt"`，確定資料沒問題，再加時間。
+
+### 更多模型
+
+`list.files(system.file("examples", package = "jaba"), "^rt_")` 列出六個可以直接執行的程式：題組、兩個能力、對錯與時間的條件相依（Bolsinova 等人，2017）、LNIRT 的模型（Fox 和 Marianti，2017）、作答中會改變的速度、事先看過題目。
+
+## 參考文獻
+
+Bolsinova, M., De Boeck, P., & Tijmstra, J. (2017). Modelling conditional dependence between response time and accuracy. *Psychometrika, 82*, 1126-1148.
+
+Fox, J.-P., & Marianti, S. (2017). Person-fit statistics for joint models for accuracy and speed. *Journal of Educational Measurement, 54*, 243-262.
+
+Jones, M. C., & Pewsey, A. (2009). Sinh-arcsinh distributions. *Biometrika, 96*, 761-780.
+
+van der Linden, W. J. (2007). A hierarchical framework for modeling speed and accuracy on test items. *Psychometrika, 72*, 287-308.

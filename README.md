@@ -17,3 +17,27 @@ tutor("link")      # a topic: cml, wle, link, norms, norm_screen, dif, drift, in
 
 `tutor()` was `kits::kits_algorithm()` up to kits 0.29.0: kits keeps the computation, jw.tutor the
 teaching.
+
+## Tutorials for jaba
+
+One tutorial in two languages: responses and response times with the jaba package, from the data to
+the report. The sections and the code are the same, and all data are simulated.
+
+| Language | File |
+|---|---|
+| Traditional Chinese | [response-times.zh-TW.qmd](inst/tutorials/jaba/response-times.zh-TW.qmd) |
+| English | [response-times.en.qmd](inst/tutorials/jaba/response-times.en.qmd) |
+
+They are Quarto files, not built vignettes. Copy one to your own folder and open it:
+
+```r
+file <- system.file("tutorials", "jaba", "response-times.en.qmd", package = "jw.tutor")
+file.copy(file, ".")
+file.edit("response-times.en.qmd")                 # run the chunks one by one
+quarto::quarto_render("response-times.en.qmd")     # or make the HTML page (needs Quarto)
+```
+
+You can read the files without jaba. To run them you need jaba 0.10.0 or later, which is not on CRAN
+and not public yet. The first chunk says what to install, and stops when jaba is missing. The
+tutorials do not use kits, but the package jw.tutor imports it. Without kits, take the files from the
+links above.

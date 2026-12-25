@@ -6,7 +6,8 @@ Description: Reads a result of the 'kits' package (calibration, scores, links,
     norms, item drift, differential item functioning, information) and says
     which algorithm made it: its steps, one formula per step, the functions that
     run the steps, key references, and the teaching script that reproduces the
-    numbers without 'kits'.
+    numbers without 'kits'. Also holds a tutorial, in Traditional Chinese and in
+    English, on responses and response times with the 'jaba' package.
 License: GPL-3
 URL: https://github.com/jiewenTsai/jw.tutor
 Encoding: UTF-8
@@ -19,6 +20,7 @@ Remotes:
     jiewenTsai/kits
 Suggests:
     dplyr,
+    jaba (>= 0.10.0),
     testthat (>= 3.0.0),
     tibble
 Config/testthat/edition: 3

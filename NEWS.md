@@ -1,3 +1,10 @@
+# jw.tutor (development version)
+
+* New tutorial on responses and response times with the jaba package, moved here from jaba, in
+  Traditional Chinese and in English (`inst/tutorials/jaba`, Quarto files). The two have the same
+  sections and the same code. All data are simulated. jaba is in Suggests: `tutor()` and the teaching
+  scripts of kits do not need it.
+
 # jw.tutor 0.1.0
 
 * First version: `tutor()` is `kits::kits_algorithm()` moved out of kits, with its topics (steps,
