@@ -37,7 +37,7 @@ file.edit("response-times.en.qmd")                 # run the chunks one by one
 quarto::quarto_render("response-times.en.qmd")     # or make the HTML page (needs Quarto)
 ```
 
-You can read the files without jaba. To run them you need jaba 0.10.0 or later, from GitHub
+You can read the files without jaba. To run them you need jaba 0.11.0 or later, from GitHub
 (`remotes::install_github("jiewenTsai/jaba")`). The first chunk says what to install, and stops when
 jaba is missing. The tutorials do not use kits, but the package jw.tutor imports it. Without kits,
 take the files from the links above.

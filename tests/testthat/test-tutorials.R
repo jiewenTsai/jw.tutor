@@ -32,7 +32,7 @@ called <- function(e) {
 }
 
 test_that("jaba 的教學：兩份讀得懂，節和程式相同", {
-  skip_if_not_installed("jaba", "0.10.0")
+  skip_if_not_installed("jaba", "0.11.0")
   both <- lapply(TUTORIALS, read_tutorial)
   for (n in names(both)) {
     expect_true(both[[n]]$closed, info = n)
@@ -46,7 +46,7 @@ test_that("jaba 的教學：兩份讀得懂，節和程式相同", {
 })
 
 test_that("jaba 的教學：只用 jaba 匯出的函數", {
-  skip_if_not_installed("jaba", "0.10.0")
+  skip_if_not_installed("jaba", "0.11.0")
   known <- c(getNamespaceExports("jaba"), unlist(lapply(c("base", "stats", "utils", "graphics"), getNamespaceExports)))
   for (n in names(TUTORIALS)) {
     x <- read_tutorial(TUTORIALS[[n]])

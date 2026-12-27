@@ -20,7 +20,7 @@ Remotes:
     jiewenTsai/kits
 Suggests:
     dplyr,
-    jaba (>= 0.10.0),
+    jaba (>= 0.11.0),
     testthat (>= 3.0.0),
     tibble
 Config/testthat/edition: 3
